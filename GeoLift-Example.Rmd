@@ -39,8 +39,7 @@ utilizamos la herramienta GeoLift, que utiliza el método de control
 sintético e inferencia causal para aislar el impacto de la estrategia en
 las ventas a nivel geográfico.
 
-![Synthetic
-Control](/Users/luisdanielestradaramos/Desktop/Control_Sintetico.png)
+![Synthetic Control](Imagenes/Control_Sintetico.png)
 
 # Metodología
 
@@ -111,11 +110,12 @@ library(zoo)
 library(prophet)
 
 # rawdata------------------------------------------------------
-rawData <- read.csv("~/Downloads/GeoLift-Project/venta_geografica.csv")
+rawData <- read.csv("~/Downloads/GeoLift-Project/venta_desglozada.csv")
+rawData <- rawData[,c(-1)]
 colnames(rawData) <- c('fecha', 'des_CanalVenta', 'estado', 'imp_Venta')
 rawData$fecha <- as.Date(rawData$fecha)
 
-rawData <- rawData %>% filter(between(fecha, as.Date('2024-01-08'), as.Date('2025-09-07')))
+#rawData <- rawData %>% filter(between(fecha, as.Date('2024-01-08'), as.Date('2025-09-07')))
 
 #write.csv(rawData,"~/Downloads/GeoLift-Project/venta_desglozada.csv")
 
@@ -250,7 +250,7 @@ print(tratamiento)
 ## Tienda Fisica
 ### 4:1
 
-```{r eval=FALSE, include=FALSE}
+```{r echo=FALSE}
 fecha_inicio <- as.Date('2025-06-09')
 fecha_fin <- as.Date('2025-09-07')
 
@@ -298,7 +298,7 @@ plot(GeoTest_Tienda)
 ## Tienda Física
 ```{r echo=FALSE}
 dfReporte_Test_Tienda <- dfReporte %>% 
-  filter(des_CanalVenta == 'TIENDA FISICA') %>% 
+  filter(des_CanalVenta == 'Tienda') %>% 
   filter(between(fecha, as.Date('2023-06-21'), as.Date('2025-09-07'))) %>% 
   filter(!between(fecha, as.Date('2024-11-04'), as.Date('2025-01-05'))) %>% 
   filter(!between(fecha, as.Date('2024-03-10'), as.Date('2024-06-30'))) %>% 
@@ -317,7 +317,6 @@ power_data <- GeoLiftPower(
   effect_size = seq(-0.1,0.1,0.005),
   lookback_window = 1,
   treatment_periods = c(90),
-  #cpic = 7.5,
   side_of_test = "one_sided"
 )
 
