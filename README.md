@@ -1,5 +1,3 @@
-# Marketing-Data-Analysis
-
 # 📈 Prueba Paid Media: Inferencia Causal con GeoLift
 
 > **Autor:** Luis Daniel Estrada  
