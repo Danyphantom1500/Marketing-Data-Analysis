@@ -1,30 +1,372 @@
 ---
-title: "GeoLift-Example"
+title: "Prueba Paid Media"
 author: "Luis Daniel Estrada"
-date: "`r Sys.Date()`"
-output: html_document
+date: "2025-07-09"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: '5'
+  html_document:
+    toc: true
+    toc_depth: 5
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+editor_options:
+  markdown:
+    wrap: 72
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 ```
 
-## R Markdown
+# Introduction
 
-This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+En el marketing digital, la medición del impacto real de las campañas es
+un desafío constante. Es común que las empresas dependan de modelos de
+atribución (last-click, multi-touch, entre otros) para determinar el
+impacto que tienen las campañas publicitarias en los ingresos del
+negocio, sin embargo, estos modelos no logran distinguir la correlación
+de la causalidad, lo que puede provocar tomar decisiones estrategicas no
+tan certeras.
 
-When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+Para determinar el efecto incremental más cercano a la realidad
+utilizamos la herramienta GeoLift, que utiliza el método de control
+sintético e inferencia causal para aislar el impacto de la estrategia en
+las ventas a nivel geográfico.
 
-```{r cars}
-summary(cars)
+![Synthetic
+Control](/Users/luisdanielestradaramos/Desktop/Control_Sintetico.png)
+
+# Metodología
+
+Para llevar a cabo el experimento, llevamos a cabo la siguiente serie de
+pasos clave.
+
+## 1. Preparación de datos
+
+El primer paso fue recopilar datos históricos de ventas diarias a nivel
+estatal desde 2023 hasta el 30 de agosto de 2025. La estructura de los
+datos es la siguiente:
+
+-   Fecha
+
+-   Canal de Venta
+
+-   Estado
+
+-   Importe
+
+## 2. Análisis de potencia y selección de regiones
+
+El siguiente paso es realizar un análisis de potencia. Este paso es
+crucial para:
+
+-   Identificar el número óptimo de estados para el grupo tratamiento
+    (donde se implementará la intervención).
+
+-   Determinar la duración mínima del experimento.
+
+-   Selección de los estados para el grupo control y tratamiento, de
+    manera que en el periodo de entrenamiento sean lo más similares
+    posibles.
+
+El resultado de este análisis será la elección de los grupos control y
+tramiento, además del periodo que debería de durar la prueba. El
+objetivo es contruir el grupo tratamiento y su gemelo sintético con el
+que se evaluará.
+
+## 3. Implementación del experimento
+
+Una vez definidos los grupos, lanzamos la campaña en los estados de
+tratamiento.
+
+## 4. Análisis de resultados
+
+Una vez finalizado el periodo de prueba, analizamos los datos para
+etimar el efecto causal de la campaña. A diferencia de los métodos
+determinísticos que dan una única respuesta, el modelo probabilistico de
+GeoLift nos proporcionó un intervalo de confianza.
+
+# Preparación de datos
+
+```{r echo=FALSE, message=FALSE, warning=FALSE}
+# Librerias & Data Wrangling
+# Librerias ---------------------------------------------------------------
+library(GeoLift)
+library(tidyverse)
+library(ggplot2)
+library(plotly)
+library(forecast)
+library(grid)
+library(readr)
+library(lubridate)
+library(sf)
+library(dplyr)
+library(zoo)
+library(prophet)
+
+# rawdata------------------------------------------------------
+rawData <- read.csv("~/Downloads/GeoLift-Project/venta_geografica.csv")
+colnames(rawData) <- c('fecha', 'des_CanalVenta', 'estado', 'imp_Venta')
+rawData$fecha <- as.Date(rawData$fecha)
+
+rawData <- rawData %>% filter(between(fecha, as.Date('2024-01-08'), as.Date('2025-09-07')))
+
+#write.csv(rawData,"~/Downloads/GeoLift-Project/venta_desglozada.csv")
+
+
+# Data Wrangling ----------------------------------------------------------
+## Crear dataframe completo ------------------------------------------------
+dfBasic <- expand.grid(fecha = seq.Date(min(rawData$fecha), max(rawData$fecha), by = 'day'), 
+                       des_CanalVenta = unique(rawData$des_CanalVenta),
+                       estado = unique(rawData$estado))
+
+dfReporte <- dfBasic %>% 
+  left_join(rawData, by = c('fecha' = 'fecha', 'des_CanalVenta' = 'des_CanalVenta', 'estado' = 'estado'))
+dfReporte$estado <- trimws(tolower(dfReporte$estado))
+
+## Convertir NAs values a Cero y filtración de fechas ---------------------------------------------
+dfReporte$imp_Venta[is.na(dfReporte$imp_Venta)] <- 0
+dfReporte <- dfReporte %>% filter(!is.na(estado))
+
+head(dfReporte)
+
+dfReporte$des_CanalVenta %>% unique()
 ```
 
-## Including Plots
-
-You can also embed plots, for example:
-
-```{r pressure, echo=FALSE}
-plot(pressure)
+```{r, echo=FALSE,warning=FALSE}
+## Tienda Fisica ----------------------------------------------------------
+data_TiendaFisica <- dfReporte %>% filter(des_CanalVenta %in% c('Tienda')) %>% group_by(fecha) %>% summarise(imp_Venta = sum(imp_Venta, na.rm = TRUE))
+mean_canal <- mean(data_TiendaFisica$imp_Venta)
+sd_canal <- sd(data_TiendaFisica$imp_Venta)
+lim_sup <- mean_canal + sd_canal * 1.2
+lim_inf <- mean_canal - sd_canal * 0.9
 ```
 
-Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+## Outliers
+
+```{r, echo=FALSE}
+# Outliers
+# Outliers por canal ------------------------------------------------------
+contigencia_tiendaFisica <- seq.Date(as.Date('2024-04-13'), as.Date('2024-06-21'), by = 'day')
+festividades_tf <- c('2023-01-01', '2023-12-25', '2023-12-31','2024-01-01', '2024-12-25','2025-01-01')
+
+buenFin_2023 <- seq.Date(as.Date('2023-11-17'), as.Date('2023-11-20'), by = 'day')
+diciembre_2023 <- seq(as.Date("2023-12-04"), as.Date("2024-01-07"), by = "day")
+# Suavizado de 2024
+diciembre_2024 <- seq(as.Date("2024-12-01"), as.Date("2025-01-06"), by = "day")
+buenFin_2024 <- seq.Date(as.Date('2024-11-15'), as.Date('2024-11-18'), by = 'day')
+periodo_1 <- seq.Date(as.Date('2025-04-14'), as.Date('2025-05-05'), by = 'day')
+
+out_tiendaFisica <- c(contigencia_tiendaFisica,festividades_tf)
+outliers_2024 <- c(contigencia_tiendaFisica,'2024-01-01', '2024-12-25')
+```
+
+# Visualización de datos
+
+## Tienda Fisica
+
+Es muy importante analizar visualmente la serie de tiempo que tiene el
+ingreso de tienda física para poder entender la estacionalidad y
+comportamiento del dato.
+
+La prueba Omnicanal se llevará a cabo en un periodo de tiempo donde no
+exsisten temporalidades como buen fin o diciembre, por lo tanto, es
+importante que la información en nuestro periodo de entrenamiento
+responda adecuadamente con el periodo de test. Esto lo podemos inferir
+en base al comportamiento de años anteriores, si en los resultados vemos
+que el comportamiento de periodo test en 2025 cambia respecto a años
+pasados, habrá que realizar un ajuste al modelo.
+
+```{r, echo=FALSE,warning=FALSE}
+fig <- dfReporte %>% 
+  filter(des_CanalVenta == 'Tienda') %>% 
+  group_by(fecha) %>% 
+  summarise(imp_Venta = sum(imp_Venta, na.rm = TRUE)) %>% 
+  ggplot(aes(fecha, imp_Venta)) + 
+  geom_line(colour = '#0068ae') +
+  geom_hline(aes(yintercept = lim_sup), linetype = 'dash', alpha=0.5) +
+  geom_hline(aes(yintercept = lim_inf), linetype = 'dash', alpha=0.5) +
+  ylab("Ingreso") +
+  xlab("Fecha") +
+  ggtitle("Ingreso de Tienda Física") + 
+  theme_minimal() +
+  scale_y_continuous(labels = function(x) ifelse(x >= 1e6, paste0(x / 1e6, "M"), paste0(x / 1e3, "K")), limits = c(0, 30000000)) +
+  theme(
+    plot.title = element_text(size = 15, face = "bold", family = "Arial", colour = "#666666ff", hjust = 0.5),
+    axis.line = element_line(colour = "#666666ff"),
+    axis.title.x = element_text(colour = "#666666ff"),
+    axis.title.y = element_text(colour = "#666666ff")
+  )
+
+ggplotly(fig)
+```
+
+```{r, echo=FALSE,warning=FALSE}
+fig <- dfReporte %>% 
+  filter(des_CanalVenta == 'Tienda') %>% 
+  filter(between(fecha, as.Date('2023-01-10'), as.Date('2025-09-07'))) %>% 
+  filter(!between(fecha, as.Date('2024-11-04'), as.Date('2025-01-05'))) %>% 
+  filter(!between(fecha, as.Date('2024-03-10'), as.Date('2024-06-30'))) %>% 
+  filter(!between(fecha, as.Date('2023-11-05'), as.Date('2024-03-09'))) %>% 
+  group_by(fecha) %>% 
+  summarise(imp_Venta = sum(imp_Venta, na.rm = TRUE)) %>% 
+  ungroup() %>%
+  mutate(indice = row_number()) %>%
+  ggplot(aes(indice, imp_Venta)) + 
+  geom_line(colour = '#0068ae') +
+  geom_hline(aes(yintercept = lim_sup), linetype = 'dash', alpha=0.5) +
+  geom_hline(aes(yintercept = lim_inf), linetype = 'dash', alpha=0.5) +
+  ylab("Ingreso") +
+  xlab("Fecha") +
+  ggtitle("Ingreso de Tienda Física sin Outliers") + 
+  theme_minimal() +
+  scale_y_continuous(labels = function(x) ifelse(x >= 1e6, paste0(x / 1e6, "M"), paste0(x / 1e3, "K")), limits = c(0, 30000000)) +
+  theme(
+    plot.title = element_text(size = 15, face = "bold", family = "Arial", colour = "#666666ff", hjust = 0.5),
+    axis.line = element_line(colour = "#666666ff"),
+    axis.title.x = element_text(colour = "#666666ff"),
+    axis.title.y = element_text(colour = "#666666ff")
+  )
+
+ggplotly(fig)
+```
+
+# Grupo Tratamiento
+
+```{r, echo=FALSE}
+tratamiento <- c('aguascalientes', 'campeche', 'coahuila', 'colima', 'durango', 'jalisco', 'nayarit', 'san luis potosi', 'sinaloa', 'tabasco', 'tamaulipas', 'zacatecas')
+print(tratamiento)
+```
+
+
+# Análisis de resultados GeoLift
+
+## Tienda Fisica
+### 4:1
+
+```{r eval=FALSE, include=FALSE}
+fecha_inicio <- as.Date('2025-06-09')
+fecha_fin <- as.Date('2025-09-07')
+
+dfReporte_Test_Tienda <- dfReporte %>% 
+  filter(des_CanalVenta == 'Tienda') %>% 
+  filter(between(fecha, as.Date('2024-01-08'), as.Date('2025-09-07'))) %>% 
+  filter(!between(fecha, as.Date('2024-11-04'), as.Date('2025-01-05'))) %>% 
+  filter(!between(fecha, as.Date('2024-03-10'), as.Date('2024-06-30'))) %>% 
+  filter(!between(fecha, as.Date('2023-11-05'), as.Date('2024-03-09')))
+
+indice_treatment <- dfReporte_Test_Tienda %>% filter(estado == 'aguascalientes')
+index_inicio <- which(indice_treatment$fecha == fecha_inicio) %>% print()
+index_fin <- which(indice_treatment$fecha == fecha_fin) %>% print()
+index_fin-index_inicio
+
+GeoTestData_Test_Tienda <- GeoDataRead(data = dfReporte_Test_Tienda,
+                                date_id = "fecha",
+                                location_id = "estado",
+                                Y_id = "imp_Venta",
+                                format = "yyyy-mm-dd",
+                                summary = TRUE)
+
+GeoPlot(GeoTestData_Test_Tienda,
+        Y_id = "Y",
+        time_id = "time",
+        location_id = "location",
+        treatment_start = 371-90)
+
+GeoTest_Tienda <- GeoLift(Y_id = "Y",
+                   data = GeoTestData_Test_Tienda,
+                   locations = tratamiento,
+                   treatment_start_time = 371-90,
+                   treatment_end_time = 371,
+                   alpha = 0.05,
+                   stat_test = 'Positive'
+                   #model = 'Ridge'
+                   )
+
+summary(GeoTest_Tienda)
+plot(GeoTest_Tienda)
+```
+
+
+# Power analysis
+## Tienda Física
+```{r echo=FALSE}
+dfReporte_Test_Tienda <- dfReporte %>% 
+  filter(des_CanalVenta == 'TIENDA FISICA') %>% 
+  filter(between(fecha, as.Date('2023-06-21'), as.Date('2025-09-07'))) %>% 
+  filter(!between(fecha, as.Date('2024-11-04'), as.Date('2025-01-05'))) %>% 
+  filter(!between(fecha, as.Date('2024-03-10'), as.Date('2024-06-30'))) %>% 
+  filter(!between(fecha, as.Date('2023-11-05'), as.Date('2024-03-09')))
+
+GeoTestData_Test_Tienda <- GeoDataRead(data = dfReporte_Test_Tienda,
+                                date_id = "fecha",
+                                location_id = "estado",
+                                Y_id = "imp_Venta",
+                                format = "yyyy-mm-dd",
+                                summary = TRUE)
+
+power_data <- GeoLiftPower(
+  data = GeoTestData_Test_Tienda,
+  locations = tratamiento,
+  effect_size = seq(-0.1,0.1,0.005),
+  lookback_window = 1,
+  treatment_periods = c(90),
+  #cpic = 7.5,
+  side_of_test = "one_sided"
+)
+
+plot(power_data, show_mde = TRUE, smoothed_values = FALSE, breaks_x_axis = 5) +
+    labs(caption = unique(power_data$location))
+```
+
+
+# Resultados
+
+La prueba se esta llevando a cabo en un periodo de tiempo relativamente
+estable, entre los meses de junio a septiembre no se encuentra ningun
+periodo de "temporalidad", sino, que la serie de tiempo de ingreso en
+tienda física se mantiene estable. Por lo tanto, el periodo de tiempo
+utilizado para el entrenamiento del modelo consta de periodos con una
+estabilidad similar al periodo de tiempo de prueba.
+
+Con base en este entendido, el resultado que se detectó fue un
+**incremento del 0.2%** en el grupo tratamiento en el primer mes de la
+prueba. Estos resultados se sustentan con un **p-Valor \< 0.05**. Además
+se llevaron a cabo modelos que sustenten este resultado, los cuales son
+los siguientes:
+
+1.  **Modelo Ridge:** al ser un resultado con lift muy pequeño es
+    recomendable ajustar el periodo pre-test para evitar cualquier sesgo
+    en el contro sintético. un modelo Ridge soluciona esto "aumentando"
+    el control sintético y tomando cada discrepancia entre el test y
+    control sintético y las corrige (eliminando el sesgo), de esta
+    manera el fit del modelo mejora y se enfoca en predecir las
+    diferencias en el periodo tratamiento, por más pequeñas que estas
+    sean.
+
+2.  **Aumento en iteraciones:** al aumentar el número de ns(iteraciones)
+    incrementamos la exactitud del p-Valor.
+
+
+
+```{r eval=FALSE, include=FALSE}
+# ========= Resultados =========
+# ====================================
+
+# ========= GeoLift
+#unique(dfReporte_Test_Omni$fecha) %>% clipr::write_clip()
+#GeoTestData_Test_Tienda$results$synw %>% clipr::write_clip()
+#GeoTestData_Test_Tienda$df_weights %>% clipr::write_clip()
+
+#GeoTest_Omni$y_hat %>% clipr::write_clip()
+#GeoTest_Omni$results$data$synth_data$Y1plot %>% clipr::write_clip()
+
+#ci <- ciGeoTest(GeoTest_Omni)
+#c(GeoTest_Omni$inference$pvalue, GeoTest_Omni$inference$Perc.Lift, GeoTest_Omni$incremental,
+#  GeoTest_Omni$inference$ATT, GeoTest_Omni$summary$alpha, GeoTest_Omni$results$scaled_l2_imbalance,
+#  GeoTest_Omni$results$l2_imbalance, ci[1], ci[2]) %>% clipr::write_clip()
+
+```
